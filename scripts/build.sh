@@ -3,7 +3,7 @@
 set -euo pipefail
 
 : "${WITH_SUSFS:=1}"
-: "${SUKI_VERSION:=35204}"
+: "${SUKI_VERSION:=auto}"
 : "${KSU_PKG:=com.sukisu.nova}"
 : "${LINE_CHANGES:=1}"
 : "${WORK:=$PWD/work}"
@@ -55,10 +55,14 @@ for cand in "$KERNEL_DIR/drivers/kernelsu/Kbuild" "$KERNEL_DIR/drivers/kernelsu/
   [ -f "$cand" ] && KB="$cand" && break
 done
 [ -n "$KB" ] || { echo "找不到 KernelSU Kbuild/Makefile"; exit 1; }
-if grep -q '^VERSION_BASE' "$KB"; then
+if [ "$SUKI_VERSION" != "auto" ] && grep -q '^VERSION_BASE' "$KB"; then
+  # 手动锁定版本号（需与管理器 APK versionCode 一致）
   sed -i "s/^VERSION_BASE.*/VERSION_BASE    := ${SUKI_VERSION}/" "$KB"
   sed -i "s/^VERSION_OFFSET.*/VERSION_OFFSET  := 0/" "$KB"
   sed -i "s/^\(KSU_VERSION *:=\).*/\1 ${SUKI_VERSION}/" "$KB"
+  echo "KSU_VERSION pinned to ${SUKI_VERSION}"
+else
+  echo "KSU_VERSION=auto -> 使用上游 Makefile 的版本计算（跟随最新提交）"
 fi
 if grep -q '^KSU_PACKAGE_NAME' "$KB"; then
   sed -i "s|^KSU_PACKAGE_NAME.*|KSU_PACKAGE_NAME := ${KSU_PKG}|" "$KB"
@@ -73,20 +77,66 @@ if [ "$WITH_SUSFS" = "1" ]; then
   cp -a "$WORK/susfs/kernel_patches/fs/." "$KERNEL_DIR/fs/"
   cp -a "$WORK/susfs/kernel_patches/include/linux/." "$KERNEL_DIR/include/linux/"
   ( cd "$KERNEL_DIR" && patch -p1 --forward < "$P" ) || echo "SUSFS patch partial"
-  # 227 的 vfs_statx 与补丁上下文不一致(hunk#5 被拒): 手工补上等价改动,
-  # 否则补丁只加了 struct filename *fname 声明, 后面 user_path_at 未使用 -> -Werror 编译失败
+  # 227 的 vfs_statx 多了一行 `if (error) goto out_path;`，补丁 hunk#5 被拒。
+  # 这里手工 rebase 该 hunk：getname_flags + filename_lookup + SUS_KSTAT 分支。
   python3 - "$KERNEL_DIR/fs/stat.c" <<'PY2'
 import sys
 p = sys.argv[1]
 s = open(p).read()
-if 'fname = getname_flags' not in s:
-    old = "\tif (flags & AT_EMPTY_PATH)\n\t\tlookup_flags |= LOOKUP_EMPTY;\n\nretry:\n\terror = user_path_at(dfd, filename, lookup_flags, &path);\n"
-    new = ("\tif (flags & AT_EMPTY_PATH)\n\t\tlookup_flags |= LOOKUP_EMPTY;\n\nretry:\n"
-           "^\t{\n^\t\tstruct filename *fname = NULL;\n^\t\terror = user_path_at(dfd, filename, lookup_flags, &path);\n^\t\t(void)fname;\n^\t}\n").replace('^','')
-    if old in s:
-        s = s.replace(old, new)
-        open(p, 'w').write(s)
-        print('stat.c manual hunk applied')
+if 'fname = getname_flags' in s:
+    print('stat.c: hunk already applied')
+    sys.exit(0)
+old = """retry:
+\terror = user_path_at(dfd, filename, lookup_flags, &path);
+\tif (error)
+\t\tgoto out;
+
+\terror = vfs_getattr(&path, stat, request_mask, flags);
+\tif (error)
+\t\tgoto out_path;
+\tstat->mnt_id = real_mount(path.mnt)->mnt_id;
+"""
+new = """retry:
+#ifdef CONFIG_KSU_SUSFS
+\tfname = getname_flags(filename, lookup_flags, NULL);
+
+\tif (likely(susfs_is_current_proc_no_su()))
+\t\tgoto orig_flow;
+
+\tif (static_branch_likely(&ksu_su_compat_enabled)) {
+\t\tif (unlikely(__ksu_is_allow_uid_for_current(current_uid().val)))
+\t\t\tksu_handle_stat(&dfd, &fname, &flags);
+\t}
+
+orig_flow:
+\terror = filename_lookup(dfd, fname, lookup_flags, &path, NULL);
+\tputname(fname);
+#else
+\terror = user_path_at(dfd, filename, lookup_flags, &path);
+#endif
+\tif (error)
+\t\tgoto out;
+
+\terror = vfs_getattr(&path, stat, request_mask, flags);
+\tif (error)
+\t\tgoto out_path;
+#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
+\tif (stat->result_mask & (STATX_SUS_KSTAT_FUSE | STATX_SUS_KSTAT)) {
+\t\tstat->result_mask &= ~(STATX_SUS_KSTAT_FUSE | STATX_SUS_KSTAT);
+\t\tgoto bypass_orig_flow;
+\t}
+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
+\tstat->mnt_id = real_mount(path.mnt)->mnt_id;
+#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
+bypass_orig_flow:
+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
+"""
+if old not in s:
+    print('stat.c: expected context not found, skipping manual hunk')
+    sys.exit(0)
+s = s.replace(old, new)
+open(p, 'w').write(s)
+print('stat.c: manual hunk#5 applied')
 PY2
 fi
 
