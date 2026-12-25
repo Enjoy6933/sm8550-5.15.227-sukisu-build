@@ -3,7 +3,7 @@
 set -euo pipefail
 
 : "${WITH_SUSFS:=1}"
-: "${SUKI_VERSION:=auto}"
+: "${SUKI_VERSION:=35204}"
 : "${KSU_PKG:=com.sukisu.nova}"
 : "${LINE_CHANGES:=1}"
 : "${WORK:=$PWD/work}"
