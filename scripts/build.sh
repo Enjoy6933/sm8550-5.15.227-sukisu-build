@@ -35,11 +35,18 @@ KSU_BRANCH="main"
 rm -rf "$KERNEL_DIR/drivers/kernelsu"
 mkdir -p "$KERNEL_DIR/drivers/kernelsu"
 cp -a "$WORK/ksu/kernel/." "$KERNEL_DIR/drivers/kernelsu/"
-if [ -d "$WORK/ksu/uapi" ]; then
+if [ -d "$WORK/ksu/uapi" ] && [ ! -L "$WORK/ksu/uapi" ]; then
   rm -rf "$KERNEL_DIR/drivers/kernelsu/include/uapi"
   mkdir -p "$KERNEL_DIR/drivers/kernelsu/include"
   cp -a "$WORK/ksu/uapi" "$KERNEL_DIR/drivers/kernelsu/include/uapi"
 fi
+# builtin 分支: kernel/include/uapi 本身就是真实目录；确认 include/uapi/*.h 可被 #include 找到
+if [ ! -f "$KERNEL_DIR/drivers/kernelsu/include/uapi/app_profile.h" ]; then
+  if [ -d "$WORK/ksu/kernel/include/uapi" ]; then
+    cp -a "$WORK/ksu/kernel/include/uapi" "$KERNEL_DIR/drivers/kernelsu/include/uapi"
+  fi
+fi
+[ -f "$KERNEL_DIR/drivers/kernelsu/include/uapi/app_profile.h" ] || { echo "缺少 ksu uapi 头文件"; exit 1; }
 grep -q 'kernelsu' "$KERNEL_DIR/drivers/Makefile" || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> "$KERNEL_DIR/drivers/Makefile"
 grep -q 'drivers/kernelsu/Kconfig' "$KERNEL_DIR/drivers/Kconfig" || printf '\nsource "drivers/kernelsu/Kconfig"\n' >> "$KERNEL_DIR/drivers/Kconfig"
 
