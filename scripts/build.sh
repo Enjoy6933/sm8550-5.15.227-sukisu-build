@@ -93,6 +93,7 @@ fi
 log "4/7 defconfig"
 CFG="$KERNEL_DIR/arch/arm64/configs/gki_defconfig"
 cat >> "$CFG" <<'EOF'
+# CONFIG_DEBUG_INFO_BTF is not set
 
 CONFIG_KSU=y
 CONFIG_KSU_FEATURE_ADBROOT=y
