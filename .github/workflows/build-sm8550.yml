@@ -10,9 +10,9 @@ on:
         type: choice
         options: ["1", "0"]
       suki_version:
-        description: "auto=跟随上游最新版本；也可填固定数字(如 35204)"
+        description: "内核 KSU 版本号（与管理器 versionCode 一致，如 35204）；auto=用上游公式"
         required: false
-        default: "auto"
+        default: "35204"
       ksu_pkg:
         description: "管理器包名"
         required: false
