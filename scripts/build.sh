@@ -103,21 +103,23 @@ export KBUILD_BUILD_HOST="runnervmdxvd2"
 export KBUILD_BUILD_TIMESTAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 export KCFLAGS="-D__ANDROID_COMMON_KERNEL__"
 
-if ! command -v clang >/dev/null 2>&1; then
-  mkdir -p "$WORK/down"
-  if [ ! -f "$WORK/down/dlv.py" ]; then
-    curl -fsSL -o /tmp/dlv.b64 "https://android.googlesource.com/kernel/build/+/refs/heads/main/py/dlv.py?format=TEXT" 2>/dev/null || true
-    if [ -s /tmp/dlv.b64 ]; then base64 -d /tmp/dlv.b64 > "$WORK/down/dlv.py" 2>/dev/null || true; fi
+CLANG_DIR="$WORK/clang-r450784e"
+if [ ! -x "$CLANG_DIR/bin/clang" ]; then
+  echo "下载 Android clang r450784e (prebuilt, googlesource archive)..."
+  mkdir -p "$CLANG_DIR"
+  if command -v curl >/dev/null 2>&1 && curl -fsSL -o "$WORK/clang.tar.gz" \
+      "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/master-kernel-build-2022/clang-r450784e.tar.gz"; then
+    tar xzf "$WORK/clang.tar.gz" -C "$CLANG_DIR"
+  else
+    echo "!! 下载 clang 失败"; exit 1
   fi
-  CCC=""
-  if [ -f "$WORK/down/dlv.py" ]; then
-    python3 "$WORK/down/dlv.py" --help >/dev/null 2>&1 && python3 "$WORK/down/dlv.py" --out-dir "$WORK/clang" >/dev/null 2>&1 || true
-  fi
-  CCC=$(find "$WORK" -maxdepth 6 -type f -name clang 2>/dev/null | head -1 || true)
-  [ -n "$CCC" ] && export PATH="$(dirname "$CCC"):$PATH"
 fi
-if ! command -v clang >/dev/null 2>&1; then echo "no clang"; exit 1; fi
-clang --version | head -1
+if [ ! -x "$CLANG_DIR/bin/clang" ] || [ ! -x "$CLANG_DIR/bin/ld.lld" ]; then
+  echo "!! clang 工具链不完整"; exit 1
+fi
+export PATH="$CLANG_DIR/bin:$PATH"
+export LD_LIBRARY_PATH="$CLANG_DIR/lib:$LD_LIBRARY_PATH"
+echo "clang: $(clang --version | head -1)"
 
 cd "$KERNEL_DIR"
 make O="$WORK/out" gki_defconfig
