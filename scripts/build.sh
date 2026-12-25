@@ -118,7 +118,7 @@ if [ ! -x "$CLANG_DIR/bin/clang" ] || [ ! -x "$CLANG_DIR/bin/ld.lld" ]; then
   echo "!! clang 工具链不完整"; exit 1
 fi
 export PATH="$CLANG_DIR/bin:$PATH"
-export LD_LIBRARY_PATH="$CLANG_DIR/lib:$LD_LIBRARY_PATH"
+export LD_LIBRARY_PATH="${CLANG_DIR}/lib:${LD_LIBRARY_PATH:-}"
 echo "clang: $(clang --version | head -1)"
 
 cd "$KERNEL_DIR"
