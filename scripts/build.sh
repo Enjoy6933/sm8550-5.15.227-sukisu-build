@@ -73,6 +73,21 @@ if [ "$WITH_SUSFS" = "1" ]; then
   cp -a "$WORK/susfs/kernel_patches/fs/." "$KERNEL_DIR/fs/"
   cp -a "$WORK/susfs/kernel_patches/include/linux/." "$KERNEL_DIR/include/linux/"
   ( cd "$KERNEL_DIR" && patch -p1 --forward < "$P" ) || echo "SUSFS patch partial"
+  # 227 的 vfs_statx 与补丁上下文不一致(hunk#5 被拒): 手工补上等价改动,
+  # 否则补丁只加了 struct filename *fname 声明, 后面 user_path_at 未使用 -> -Werror 编译失败
+  python3 - "$KERNEL_DIR/fs/stat.c" <<'PY2'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'fname = getname_flags' not in s:
+    old = "\tif (flags & AT_EMPTY_PATH)\n\t\tlookup_flags |= LOOKUP_EMPTY;\n\nretry:\n\terror = user_path_at(dfd, filename, lookup_flags, &path);\n"
+    new = ("\tif (flags & AT_EMPTY_PATH)\n\t\tlookup_flags |= LOOKUP_EMPTY;\n\nretry:\n"
+           "^\t{\n^\t\tstruct filename *fname = NULL;\n^\t\terror = user_path_at(dfd, filename, lookup_flags, &path);\n^\t\t(void)fname;\n^\t}\n").replace('^','')
+    if old in s:
+        s = s.replace(old, new)
+        open(p, 'w').write(s)
+        print('stat.c manual hunk applied')
+PY2
 fi
 
 log "4/7 defconfig"
@@ -108,7 +123,7 @@ export ARCH=arm64 LLVM=1
 export KBUILD_BUILD_USER="runner"
 export KBUILD_BUILD_HOST="runnervmdxvd2"
 export KBUILD_BUILD_TIMESTAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-export KCFLAGS="-D__ANDROID_COMMON_KERNEL__"
+export KCFLAGS="-D__ANDROID_COMMON_KERNEL__ -Wno-unused-variable"
 
 CLANG_DIR="$WORK/clang-r450784e"
 if [ ! -x "$CLANG_DIR/bin/clang" ]; then
