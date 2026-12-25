@@ -10,9 +10,9 @@ on:
         type: choice
         options: ["1", "0"]
       suki_version:
-        description: "写进内核的 SUKISU 版本号 (B=35204)"
+        description: "auto=跟随上游最新版本；也可填固定数字(如 35204)"
         required: false
-        default: "35204"
+        default: "auto"
       ksu_pkg:
         description: "管理器包名"
         required: false
